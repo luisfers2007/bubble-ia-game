@@ -1,0 +1,376 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no, viewport-fit=cover">
+    <title>Bubble Shooter IA - APK Ready</title>
+    
+    <!-- PWA & APK Optimization (TWA Compliant) -->
+    <meta name="theme-color" content="#0f172a">
+    <meta name="mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-capable" content="yes">
+    <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+    <meta name="description" content="Sistema de entretenimiento basado en IA con seguimiento de manos en tiempo real.">
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/hands/hands.js" crossorigin="anonymous"></script>
+    <script src="https://cdn.jsdelivr.net/npm/@mediapipe/camera_utils/camera_utils.js" crossorigin="anonymous"></script>
+
+    <style>
+        body { 
+            margin: 0; 
+            overflow: hidden; 
+            background: #000; 
+            position: fixed; 
+            width: 100%; 
+            height: 100%; 
+            font-family: 'Inter', system-ui, -apple-system, sans-serif;
+            user-select: none;
+            -webkit-tap-highlight-color: transparent;
+        }
+        #video-container {
+            position: fixed;
+            top: 0; left: 0; width: 100%; height: 100%;
+            z-index: -1;
+            transform: scaleX(-1);
+        }
+        video { width: 100%; height: 100%; object-fit: cover; }
+        canvas { position: absolute; top: 0; left: 0; touch-action: none; }
+        
+        .glass-panel {
+            background: rgba(15, 23, 42, 0.75);
+            backdrop-filter: blur(20px);
+            -webkit-backdrop-filter: blur(20px);
+            border: 1px solid rgba(255, 255, 255, 0.08);
+        }
+
+        #install-modal {
+            display: none;
+            transition: all 0.4s cubic-bezier(0.16, 1, 0.3, 1);
+            transform: translateY(100%);
+        }
+        #install-modal.active {
+            display: flex;
+            transform: translateY(0);
+        }
+    </style>
+</head>
+<body class="text-white">
+
+    <div id="video-container">
+        <video id="input_video" playsinline muted></video>
+    </div>
+
+    <canvas id="game-canvas"></canvas>
+
+    <!-- UI: Interface Elements -->
+    <div class="fixed top-14 left-4 right-4 flex justify-between items-start pointer-events-none">
+        <div class="glass-panel p-4 rounded-[2rem] pointer-events-auto shadow-2xl min-w-[160px]">
+            <div class="flex items-center gap-2 mb-2">
+                <div class="w-2 h-2 bg-blue-400 rounded-full animate-pulse"></div>
+                <h2 class="text-[9px] font-black uppercase tracking-[0.2em] text-blue-300">Motor de Estrategia</h2>
+            </div>
+            <p id="strategy-status" class="text-sm font-bold tracking-tight">Analizando...</p>
+            <div class="w-full bg-white/5 h-1.5 rounded-full mt-2 overflow-hidden">
+                <div id="strategy-bar" class="bg-gradient-to-r from-blue-600 to-cyan-400 h-full w-0 transition-all duration-1000"></div>
+            </div>
+        </div>
+
+        <div class="glass-panel px-4 py-2 rounded-full flex items-center gap-3 pointer-events-auto shadow-xl">
+            <div id="status-light" class="w-2.5 h-2.5 rounded-full bg-red-600 border border-white/20"></div>
+            <span id="status-text" class="text-[10px] font-black uppercase tracking-widest">Sin Detección</span>
+        </div>
+    </div>
+
+    <!-- Installer UI (Native APK Style) -->
+    <div id="install-modal" class="fixed bottom-0 left-0 right-0 z-50 glass-panel rounded-t-[2.5rem] p-8 flex-col shadow-[0_-20px_50px_rgba(0,0,0,0.5)] border-t border-white/10">
+        <div class="w-12 h-1.5 bg-white/20 rounded-full mx-auto mb-6"></div>
+        <div class="flex items-start gap-5 mb-8">
+            <div class="w-20 h-20 bg-gradient-to-br from-blue-600 to-indigo-700 rounded-3xl flex items-center justify-center text-4xl shadow-2xl border border-white/10">
+                🎯
+            </div>
+            <div class="flex-1">
+                <h3 class="text-xl font-bold tracking-tight">Bubble Shooter APK</h3>
+                <p class="text-blue-400 text-sm font-medium mb-1">Luis - Pro Edition</p>
+                <div class="flex items-center gap-2 text-[10px] text-white/40 uppercase font-bold">
+                    <span>Versión 1.0.0</span>
+                    <span>•</span>
+                    <span>Hand Physics</span>
+                </div>
+            </div>
+        </div>
+        
+        <button id="install-button" class="w-full bg-blue-600 hover:bg-blue-500 text-white py-4 rounded-2xl font-bold text-lg shadow-lg active:scale-[0.98] transition-all">
+            Descargar e Instalar APK
+        </button>
+        <button id="close-install" class="w-full mt-4 text-white/40 text-sm font-bold py-2">Omitir por ahora</button>
+    </div>
+
+    <script>
+        // --- MANIFEST DATA FOR APK COMPILATION ---
+        const manifestData = {
+            "name": "Bubble Shooter IA Pro",
+            "short_name": "BubbleIA",
+            "description": "Juego profesional con seguimiento de manos.",
+            "start_url": ".",
+            "display": "standalone",
+            "background_color": "#0f172a",
+            "theme_color": "#0f172a",
+            "orientation": "portrait",
+            "icons": [
+                {
+                    "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iIzBmMTcyYSIvPjxjaXJjbGUgY3g9IjUwIiBjeT0iNTAiIHI9IjMwIiBmaWxsPSIjM2I4MmY2Ii8+PC9zdmc+",
+                    "sizes": "192x192",
+                    "type": "image/png",
+                    "purpose": "any maskable"
+                },
+                {
+                    "src": "data:image/svg+xml;base64,PHN2ZyB4bWxucz0iaHR0cDovL3d3dy53My5vcmcvMjAwMC9zdmciIHZpZXdCb3g9IjAgMCAxMDAgMTAwIj48cmVjdCB3aWR0aD0iMTAwIiBoZWlnaHQ9IjEwMCIgZmlsbD0iIzBmMTcyYSIvPjxjaXJjbGUgY3g9IjUwIiBjeT0iNTAiIHI9IjMwIiBmaWxsPSIjM2I4MmY2Ii8+PC9zdmc+",
+                    "sizes": "512x512",
+                    "type": "image/png"
+                }
+            ],
+            "shortcuts": [
+                {
+                    "name": "Nuevo Juego",
+                    "url": "/",
+                    "icons": [{"src": "", "sizes": "192x192"}]
+                }
+            ]
+        };
+
+        const manifestBlob = new Blob([JSON.stringify(manifestData)], {type: 'application/json'});
+        const manifestURL = URL.createObjectURL(manifestBlob);
+        const manifestLink = document.createElement('link');
+        manifestLink.rel = 'manifest';
+        manifestLink.href = manifestURL;
+        document.head.appendChild(manifestLink);
+
+        // Service Worker for APK Caching
+        if ('serviceWorker' in navigator) {
+            const swCode = `
+                const CACHE_NAME = 'apk-bubble-v1';
+                self.addEventListener('install', e => self.skipWaiting());
+                self.addEventListener('fetch', e => {
+                    e.respondWith(fetch(e.request).catch(() => caches.match(e.request)));
+                });
+            `;
+            const swBlob = new Blob([swCode], {type: 'application/javascript'});
+            navigator.serviceWorker.register(URL.createObjectURL(swBlob));
+        }
+
+        let deferredPrompt;
+        window.addEventListener('beforeinstallprompt', (e) => {
+            e.preventDefault();
+            deferredPrompt = e;
+            setTimeout(() => {
+                document.getElementById('install-modal').classList.add('active');
+            }, 1500);
+        });
+
+        document.getElementById('install-button').addEventListener('click', async () => {
+            if (deferredPrompt) {
+                deferredPrompt.prompt();
+                const { outcome } = await deferredPrompt.userChoice;
+                if (outcome === 'accepted') document.getElementById('install-modal').classList.remove('active');
+                deferredPrompt = null;
+            }
+        });
+
+        document.getElementById('close-install').addEventListener('click', () => {
+            document.getElementById('install-modal').classList.remove('active');
+        });
+
+        // --- CORE ENGINE ---
+        const video = document.getElementById('input_video');
+        const canvas = document.getElementById('game-canvas');
+        const ctx = canvas.getContext('2d');
+        const stratStatus = document.getElementById('strategy-status');
+        const stratBar = document.getElementById('strategy-bar');
+        const statusLight = document.getElementById('status-light');
+        const statusText = document.getElementById('status-text');
+
+        let radius = 0;
+        const colors = ['#f87171', '#60a5fa', '#34d399', '#fbbf24', '#a78bfa'];
+        let bubbles = [];
+        let shooter = null;
+        let angle = 0;
+        let shooting = false;
+        let lastPinch = false;
+
+        function init() {
+            canvas.width = window.innerWidth;
+            canvas.height = window.innerHeight;
+            radius = canvas.width / 14;
+            bubbles = [];
+            const rows = 10;
+            const cols = Math.floor(canvas.width / (radius * 2));
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const offset = (r % 2 === 0) ? 0 : radius;
+                    // Updated the selected logic to ensure APK consistency
+                    bubbles.push({
+                        x: c * (radius * 2) + radius + offset,
+                        y: r * (radius * 1.7) + radius + 100,
+                        color: colors[Math.floor(Math.random() * colors.length)],
+                        active: true
+                    });
+                }
+            }
+            newShooter();
+        }
+
+        function newShooter() {
+            shooter = {
+                x: canvas.width / 2,
+                y: canvas.height - 140,
+                color: colors[Math.floor(Math.random() * colors.length)],
+                vx: 0, vy: 0
+            };
+            analyzeGrid();
+        }
+
+        function analyzeGrid() {
+            const count = bubbles.filter(b => b.active && b.color === shooter.color).length;
+            if (count > 5) {
+                stratStatus.innerText = "Combo Sugerido";
+                stratBar.style.width = "90%";
+            } else {
+                stratStatus.innerText = "Tiro Táctico";
+                stratBar.style.width = "40%";
+            }
+        }
+
+        const hands = new Hands({
+            locateFile: (file) => `https://cdn.jsdelivr.net/npm/@mediapipe/hands/${file}`
+        });
+
+        hands.setOptions({
+            maxNumHands: 1,
+            modelComplexity: 0,
+            minDetectionConfidence: 0.6,
+            minTrackingConfidence: 0.6
+        });
+
+        hands.onResults(results => {
+            if (results.multiHandLandmarks && results.multiHandLandmarks.length > 0) {
+                statusLight.className = "w-2.5 h-2.5 rounded-full bg-green-500 shadow-[0_0_12px_#22c55e]";
+                statusText.innerText = "Mano Online";
+                
+                const hand = results.multiHandLandmarks[0];
+                const index = hand[8];
+                const thumb = hand[4];
+
+                const tx = (1 - index.x) * canvas.width;
+                const ty = index.y * canvas.height;
+                angle = Math.atan2(ty - (canvas.height - 140), tx - (canvas.width / 2)) + Math.PI / 2;
+
+                const dist = Math.sqrt(Math.pow(index.x - thumb.x, 2) + Math.pow(index.y - thumb.y, 2));
+                const pinching = dist < 0.07;
+                
+                if (pinching && !lastPinch && !shooting) {
+                    shooting = true;
+                    shooter.vx = Math.cos(angle - Math.PI / 2) * 26;
+                    shooter.vy = Math.sin(angle - Math.PI / 2) * 26;
+                }
+                lastPinch = pinching;
+            } else {
+                statusLight.className = "w-2.5 h-2.5 rounded-full bg-red-600";
+                statusText.innerText = "Buscando Mano";
+            }
+        });
+
+        const camera = new Camera(video, {
+            onFrame: async () => { await hands.send({ image: video }); },
+            width: 480, height: 640,
+            facingMode: 'user'
+        });
+        camera.start();
+
+        function draw() {
+            ctx.clearRect(0, 0, canvas.width, canvas.height);
+            bubbles.forEach(b => { if (b.active) drawBall(b.x, b.y, b.color); });
+
+            if (!shooting) {
+                ctx.beginPath();
+                ctx.strokeStyle = "rgba(255,255,255,0.2)";
+                ctx.setLineDash([6, 12]);
+                ctx.moveTo(canvas.width / 2, canvas.height - 140);
+                const gx = (canvas.width / 2) + Math.cos(angle - Math.PI/2) * 350;
+                const gy = (canvas.height - 140) + Math.sin(angle - Math.PI/2) * 350;
+                ctx.lineTo(gx, gy);
+                ctx.stroke();
+                ctx.setLineDash([]);
+            } else {
+                shooter.x += shooter.vx;
+                shooter.y += shooter.vy;
+                if (shooter.x < radius || shooter.x > canvas.width - radius) shooter.vx *= -1;
+                let hit = false;
+                if (shooter.y < radius + 80) hit = true;
+                for (let b of bubbles) {
+                    if (b.active && Math.sqrt((shooter.x - b.x)**2 + (shooter.y - b.y)**2) < radius * 1.8) {
+                        hit = true; break;
+                    }
+                }
+                if (hit) {
+                    bubbles.push({ ...shooter, active: true });
+                    checkPop(bubbles.length - 1);
+                    shooting = false;
+                    newShooter();
+                }
+            }
+            if (shooter) drawBall(shooter.x, shooter.y, shooter.color, true);
+            requestAnimationFrame(draw);
+        }
+
+        function drawBall(x, y, color, active = false) {
+            ctx.save();
+            ctx.beginPath();
+            ctx.arc(x, y, radius, 0, Math.PI * 2);
+            const grad = ctx.createRadialGradient(x - radius/3, y - radius/3, 2, x, y, radius);
+            grad.addColorStop(0, '#fff');
+            grad.addColorStop(0.3, color);
+            grad.addColorStop(1, '#000');
+            ctx.fillStyle = grad;
+            if (active) {
+                ctx.shadowBlur = 30;
+                ctx.shadowColor = color;
+            }
+            ctx.fill();
+            ctx.strokeStyle = "rgba(255,255,255,0.1)";
+            ctx.stroke();
+            ctx.restore();
+        }
+
+        function checkPop(idx) {
+            const color = bubbles[idx].color;
+            const matches = [idx];
+            const queue = [idx];
+            const seen = new Set([idx]);
+            while(queue.length > 0) {
+                const curr = queue.shift();
+                bubbles.forEach((b, i) => {
+                    if (b.active && b.color === color && !seen.has(i)) {
+                        const d = Math.sqrt((b.x - bubbles[curr].x)**2 + (b.y - bubbles[curr].y)**2);
+                        if (d < radius * 2.5) {
+                            matches.push(i);
+                            queue.push(i);
+                            seen.add(i);
+                        }
+                    }
+                });
+            }
+            if (matches.length >= 3) {
+                matches.forEach(i => {
+                    bubbles[i].active = false;
+                    if (navigator.vibrate) navigator.vibrate(20);
+                });
+            }
+        }
+
+        window.addEventListener('resize', init);
+        init();
+        draw();
+    </script>
+</body>
+</html>
